@@ -1,0 +1,149 @@
+{
+  "name": "musify",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Windows and Android music player with synchronized lyrics, audio effects and voice control",
+  "author": "Reyansh",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"node scripts/dev-server.mjs\" \"vite\"",
+    "build": "vite build",
+    "build:ico": "node scripts/generate-ico.cjs",
+    "dist": "electron-builder --win",
+    "start": "npm run electron:dev",
+    "electron:dev": "concurrently -k \"npm run dev\" \"wait-on tcp:5173 tcp:8787 && electron .\"",
+    "electron:start": "electron .",
+    "lint": "oxlint src electron server shared scripts tests",
+    "preview": "vite preview",
+    "build:win": "npm run build:ico && vite build && electron-builder --win",
+    "build:android": "vite build --mode android && cap sync android",
+    "android:release": "node scripts/android-release.mjs",
+    "server": "node server/index.mjs",
+    "test": "node --test scripts/*.test.cjs scripts/*.test.mjs",
+    "test:ui": "playwright test",
+    "dev:ui": "vite",
+    "build:android:web": "vite build --mode android --outDir build/android-web",
+    "check:public": "node scripts/check-public.mjs",
+    "test:smoke": "playwright test tests/responsive.spec.js tests/admin.spec.js tests/account-isolation.spec.js tests/redesign-regression.spec.js --workers=2",
+    "audit:win": "node scripts/release-audit.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/preferences": "^8.0.1",
+    "@capacitor/status-bar": "^8.0.4",
+    "@distube/ytdl-core": "^5.2.0",
+    "@indic-transliteration/sanscript": "1.3.10",
+    "@xhayper/discord-rpc": "^1.5.1",
+    "bcryptjs": "^3.0.3",
+    "colorthief": "^3.5.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "ffmpeg-static": "^5.3.0",
+    "framer-motion": "^14.8.0",
+    "google-auth-library": "^11.3.4",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "lucide-react": "^1.65.0",
+    "mongodb": "^7.8.0",
+    "mongoose": "^9.11.4",
+    "quickjs-emscripten": "^0.32.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "uiohook-napi": "^1.5.5",
+    "youtubei.js": "^18.3.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.0.16"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "@playwright/test": "^1.65.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "autoprefixer": "^10.6.2",
+    "concurrently": "^10.0.6",
+    "electron": "^45.1.0",
+    "electron-builder": "^26.18.0",
+    "oxlint": "^1.89.0",
+    "postcss": "^8.5.32",
+    "tailwindcss": "^3.4.19",
+    "terser": "^5.51.2",
+    "vite": "^8.3.5",
+    "wait-on": "^9.5.1",
+    "@electron/asar": "^3.4.1"
+  },
+  "build": {
+    "appId": "com.reyansh.musify",
+    "productName": "Musify",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/app-logo.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "perMachine": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Musify"
+    },
+    "asar": true,
+    "npmRebuild": false,
+    "asarUnpack": [
+      "**/*.node",
+      "**/node_modules/ffmpeg-static/ffmpeg{,.exe}"
+    ],
+    "files": [
+      "dist/**/*",
+      "!dist/win-unpacked/**/*",
+      "!dist/*.exe",
+      "!dist/*.yaml",
+      "!dist/*.yml",
+      "electron/**/*",
+      "package.json",
+      "shared/**/*",
+      "server/resolver.mjs",
+      "server/matcher.mjs",
+      "server/ytDlp.mjs",
+      "!.env",
+      "!.env.*",
+      "!**/*.map",
+      "!server/data/**/*",
+      "!electron/protected-main.cjs",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md"
+    ],
+    "protocols": [
+      {
+        "name": "Musify OAuth",
+        "schemes": [
+          "musify"
+        ]
+      }
+    ],
+    "beforePack": "scripts/windows-config.cjs"
+  },
+  "overrides": {
+    "minimatch@>=7.4.0 <11.0.10": "11.0.23",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    },
+    "tar@^7": "8.2.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

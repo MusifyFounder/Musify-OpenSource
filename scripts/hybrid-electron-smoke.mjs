@@ -1,0 +1,84 @@
+import {_electron as electron,expect}from'@playwright/test';import{mkdtemp,readFile}from'node:fs/promises';import{execFileSync}from'node:child_process';import ffmpeg from'ffmpeg-static';import{join}from'node:path';import{tmpdir}from'node:os';import assert from'node:assert/strict';import{mockAPI}from'../tests/support/youtubeFixture.mjs';
+const mediaPath=join(await mkdtemp(join(tmpdir(),'musify-hd-fixture-')),'video.mp4');execFileSync(ffmpeg,['-y','-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=0x1c1c21:s=1920x1080:r=10','-t','60','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-movflags','+faststart','-an',mediaPath],{windowsHide:true,timeout:20000});const hdBytes=await readFile(mediaPath);
+const app=await electron.launch({args:['.'],env:{...process.env,MUSIFY_TEST_USER_DATA:await mkdtemp(join(tmpdir(),'musify-hybrid-'))}});
+try{
+ await expect.poll(()=>app.windows().some(p=>p.url().includes(':5173')&&!p.url().includes('#notch')),{timeout:30000}).toBe(true);
+ const main=app.windows().find(p=>p.url().includes(':5173')&&!p.url().includes('#notch')),errors=[];main.on('pageerror',e=>errors.push(e.message));
+ await main.route('https://www.youtube.com/iframe_api',route=>route.fulfill({contentType:'application/javascript',body:mockAPI+'\nwindow.onYouTubeIframeAPIReady?.();'}));
+ await main.route('**/music/search**',route=>route.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:'[]'}));
+ await main.addInitScript(() => {
+   window.eqNodes=[];window.sourceCounts=new WeakMap();
+   const proto=window.AudioContext.prototype,filter=proto.createBiquadFilter,source=proto.createMediaElementSource;
+   proto.createBiquadFilter=function(...args){const node=filter.apply(this,args);window.eqNodes.push(node);return node};
+   proto.createMediaElementSource=function(audio){const count=(window.sourceCounts.get(audio)||0)+1;window.sourceCounts.set(audio,count);if(count>1)throw Error('Audio source initialized twice');return source.call(this,audio)};
+ });
+ await main.addInitScript(mockAPI);
+ await main.reload();
+ const guest=main.getByRole('button',{name:'Skip for now, continue as Guest'});
+ await main.waitForFunction(()=>typeof window.__musifyPlayTrack==='function'||document.body.textContent.includes('Skip for now'),{},{timeout:15000}).catch(async error=>{console.log('RENDERER_DIAGNOSTIC',JSON.stringify({errors,text:(await main.locator('body').innerText()).slice(0,700)}));throw error});
+ if(await guest.isVisible())await guest.click();
+ await main.waitForFunction(()=>typeof window.__musifyPlayTrack==='function');
+ await main.evaluate(async()=>{const{platformBridge}=await import('/src/platform/platformBridge.js');window.requestCount=0;window.videoRequests=0;platformBridge.getYouTubeStream=()=>{window.requestCount++;return new Promise(()=>{})};platformBridge.getVideoStreams=()=>{window.videoRequests++;return Promise.reject(Error('Must reuse iframe'))};});
+ const start=Date.now();await main.evaluate(()=>{window.hybridClickAt=performance.now();window.hybridPlayPromise=window.__musifyPlayTrack({id:'fHI8X4OXluQ',videoId:'fHI8X4OXluQ',name:'Hybrid test',artist:'Fixture',source:'youtube',duration_ms:120000});return true;});
+ await expect.poll(()=>main.evaluate(()=>({count:window.ytInstances?.length,state:window.ytInstances?.at(-1)?.state,requests:window.requestCount})),{timeout:10000}).toMatchObject({state:1});
+ console.log('HYBRID_START_MS',await main.evaluate(()=>window.ytInstances.at(-1).startedAt-window.hybridClickAt));assert.equal(await main.evaluate(()=>window.ytInstances.at(-1).state),1);
+ const notch=app.windows().find(p=>p.url().includes('#notch'));
+ await notch.getByRole('button',{name:'Expand desktop player'}).hover();
+ await notch.getByRole('button',{name:'Pause',exact:true}).click();await expect.poll(()=>main.evaluate(()=>window.ytInstances.at(-1).state)).toBe(2);
+ await notch.getByRole('button',{name:'Play',exact:true}).click();await expect.poll(()=>main.evaluate(()=>window.ytInstances.at(-1).state)).toBe(1);
+ await notch.keyboard.press('Escape');
+ await expect(notch.locator('.hardware-surface')).toHaveAttribute('data-expanded','false');
+ const focusable=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('#notch')).isFocusable());assert.equal(focusable,false);
+ await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>!w.webContents.getURL().includes('#notch'));w.show();w.focus()});
+ await main.evaluate(()=>window.dispatchEvent(new CustomEvent('musify:navigate',{detail:{tab:'nowPlaying'}})));
+ await main.getByRole('button',{name:'Video',exact:true}).click();await expect(main.locator('.youtube-player-visible')).toBeVisible();
+ assert.equal(await main.evaluate(()=>window.videoRequests),0);
+ await main.route('**/__hybrid_hd.mp4',route=>route.fulfill({contentType:'video/mp4',body:hdBytes}));
+ await main.evaluate(async()=>{const{platformBridge}=await import('/src/platform/platformBridge.js');platformBridge.getVideoStreams=async()=>{window.videoRequests++;return{success:true,videoId:'fHI8X4OXluQ',qualities:{'1080p':[{quality:'1080p',height:1080,width:1920,mimeType:'video/mp4; codecs="avc1.640028"',streamUrl:'http://localhost:5173/__hybrid_hd.mp4'}]}}};});
+ await main.getByLabel('Video quality',{exact:true}).selectOption('1080p');
+ await expect.poll(()=>main.locator('.video-stage video').evaluate(video=>video.videoWidth)).toBe(1920);
+ await expect(main.locator('.video-stage video')).toHaveJSProperty('muted',true);
+ assert.equal(await main.evaluate(()=>window.ytInstances.at(-1).loads),1);
+ await main.getByLabel('Video quality',{exact:true}).selectOption('auto');
+ await expect(main.locator('.youtube-player-visible')).toBeVisible();
+ await main.evaluate(async()=>{const{platformBridge}=await import('/src/platform/platformBridge.js');platformBridge.getVideoStreams=()=>Promise.reject(Error('Fixture video unavailable'));});
+
+ await main.getByRole('button',{name:'Pause video playback',exact:true}).click();await expect.poll(()=>main.evaluate(()=>window.ytInstances.at(-1).state)).toBe(2);
+ await main.getByRole('button',{name:'Play video playback',exact:true}).click();
+ await main.getByLabel('Video playback position').evaluate(element=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(element,'30');element.dispatchEvent(new Event('input',{bubbles:true}));});await expect.poll(()=>main.evaluate(()=>window.ytInstances.at(-1).time)).toBe(30);
+ await main.getByRole('button',{name:'Fullscreen video',exact:true}).click();await expect.poll(()=>main.evaluate(()=>document.fullscreenElement===document.documentElement)).toBe(true);
+ await main.getByRole('button',{name:'Exit fullscreen',exact:true}).click();await main.getByRole('button',{name:'Song',exact:true}).click();
+ assert.equal(await main.evaluate(()=>window.ytInstances.at(-1).loads),1);assert.equal(await main.evaluate(()=>window.ytInstances.at(-1).state),1);
+ await main.evaluate(async()=>{await window.electronAPI.secureSet('oauth','hybrid vault smoke');const v=await window.electronAPI.secureGet('oauth');if(v!=='hybrid vault smoke')throw Error('Vault roundtrip');await window.electronAPI.secureSet('oauth',null)});
+ // Failed direct preparation must leave the embedded transport playing.
+ let rejectedSources=0;
+ await main.route('**/__unavailable_effects',route=>{rejectedSources++;return route.fulfill({status:503,body:'Unavailable'})});
+ await main.evaluate(async()=>{const{platformBridge}=await import('/src/platform/platformBridge.js');platformBridge.getYouTubeStream=async()=>({success:true,streamUrl:'http://localhost:5173/__unavailable_effects'});(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEQEnabled(true)});
+ await expect.poll(()=>rejectedSources).toBeGreaterThan(0);
+ await main.waitForTimeout(300);
+ assert.equal(await main.evaluate(()=>window.ytInstances.at(-1).state),1);
+ assert.equal(await main.evaluate(()=>document.querySelector('.youtube-player-host').dataset.active),'true');
+ await main.evaluate(async()=>{(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEQEnabled(false)});
+ // A denied embed must recover through the still-pending direct response.
+ const bytes=Buffer.alloc(44+8000*2*60);bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(8000,24);bytes.writeUInt32LE(16000,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(bytes.length-44,40);
+ await main.route('**/__hybrid_audio.wav',route=>route.fulfill({contentType:'audio/wav',body:bytes}));
+ await main.evaluate(async()=>{const{platformBridge}=await import('/src/platform/platformBridge.js');platformBridge.getYouTubeStream=id=>new Promise(resolve=>setTimeout(()=>resolve({success:true,videoId:id,streamUrl:'http://localhost:5173/__hybrid_audio.wav'}),1500));window.__musifyPlayTrack({id:'zzzzzzzzzzz',videoId:'zzzzzzzzzzz',name:'Direct recovery',source:'youtube',duration_ms:60000});});
+ await expect.poll(()=>main.evaluate(()=>document.querySelector('.youtube-player-host')?.dataset.active),{timeout:10000}).toBe('false');
+ await expect.poll(()=>main.evaluate(async()=>(await import('/src/store/usePlayerStore.js')).usePlayerStore.getState().progressMs),{timeout:10000}).toBeGreaterThan(100);
+ await expect(main.locator('.sync-message')).toHaveCount(0);
+ // Effects use the real Web Audio graph; video fallback stays muted and shares its clock.
+ await main.evaluate(async()=>{(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEqualizer([3,0,0,0,0]);});
+ await main.evaluate(()=>window.__musifyPlayTrack({id:'fHI8X4OXluQ',videoId:'fHI8X4OXluQ',name:'Effects test',source:'youtube',duration_ms:60000}));
+ await expect.poll(()=>main.evaluate(()=>document.querySelector('.youtube-player-host')?.dataset.active),{timeout:10000}).toBe('false');
+ await expect.poll(()=>main.evaluate(()=>{const n=window.eqNodes.filter(n=>n.frequency.value===60).at(-1);const mag=new Float32Array(1);n.getFrequencyResponse(new Float32Array([60]),mag,new Float32Array(1));return mag[0]})).toBeGreaterThan(1.35);
+ await main.evaluate(async()=>{(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEQEnabled(false)});
+ await expect.poll(()=>main.evaluate(()=>window.eqNodes.filter(n=>n.frequency.value===60).at(-1).gain.value)).toBeLessThan(.05);
+ await main.evaluate(async()=>{(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEQEnabled(true)});
+ await main.getByRole('button',{name:'Video',exact:true}).click();
+ await expect.poll(()=>main.evaluate(()=>window.ytInstances.at(-1).muted)).toBe(true);
+ const before=await main.evaluate(async()=>(await import('/src/store/usePlayerStore.js')).usePlayerStore.getState().progressMs);
+ await expect.poll(()=>main.evaluate(async()=>(await import('/src/store/usePlayerStore.js')).usePlayerStore.getState().progressMs)).toBeGreaterThan(before+100);
+ await main.getByRole('button',{name:'Song',exact:true}).click();
+ await main.evaluate(async()=>{(await import('/src/services/audioPreferences.js')).useAudioPreferences.getState().setEqualizer([0,0,0,0,0]);});
+ assert.deepEqual(errors,[]);console.log('Hybrid fallback, single iframe, transport, seek, fullscreen, Song continuity and async vault passed.');
+}finally{await app.close()}

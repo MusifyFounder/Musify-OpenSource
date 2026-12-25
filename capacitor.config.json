@@ -1,0 +1,8 @@
+{
+  "appId": "com.reyansh.musify",
+  "appName": "Musify",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "android": { "backgroundColor": "#0e0e10", "allowMixedContent": false },
+  "plugins": { "SplashScreen": { "backgroundColor": "#0e0e10", "showSpinner": false }, "StatusBar": { "style": "DARK", "backgroundColor": "#0e0e10" } }
+}

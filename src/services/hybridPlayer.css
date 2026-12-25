@@ -1,0 +1,13 @@
+/* Persistent iframe: positioning changes never reparent/reload its browsing context. */
+.youtube-player-host { position: fixed; left: -10000px; top: 0; width: 480px; height: 270px; pointer-events: none; background: #000; }
+.youtube-player-host iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.youtube-player-host.youtube-player-visible[data-active="true"] { pointer-events: auto; }
+.video-stage.embed-stage { background: transparent; z-index: 101; pointer-events: none; }
+.video-stage.embed-stage video { visibility: hidden; }
+.video-stage.embed-stage .video-controls, .video-stage.embed-stage .video-message { pointer-events: auto; }
+.video-stage.embed-fullscreen { z-index: 101; position: fixed; inset: 0; width: 100vw; height: 100vh; max-height: none; border-radius: 0; }
+.youtube-player-host:not([data-active="true"]) { opacity: 0; }
+.video-stage.embed-stage { min-height: 200px; }
+.android-youtube-stage { width: 100%; min-width: 200px; min-height: 200px; aspect-ratio: 16 / 9; background: #000; }
+.youtube-player-host.youtube-player-inline { position: static; width: 100%; height: 100%; min-height: 200px; aspect-ratio: 16 / 9; }
+.youtube-player-host.youtube-player-inline iframe { height: 100%; min-height: 200px; aspect-ratio: 16 / 9; pointer-events: auto; }

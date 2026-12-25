@@ -1,0 +1,35 @@
+import { test, expect } from '@playwright/test';
+for (const width of [375, 1440]) test(`equalizer presets, bypass and reload persistence at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  await page.goto('/');
+  const mount = () => page.evaluate(async () => {
+    const { default: React } = await import('/node_modules/.vite/deps/react.js');
+    const mainSource = await (await fetch('/src/main.jsx')).text();
+    const rendererURL = mainSource.match(/from "([^"]*react-dom_client[^"]*)"/)[1];
+    const { default: ReactDOM } = await import(rendererURL);
+    const panelSource = await (await fetch('/src/components/EqualizerPanel.jsx')).text();
+    const providerURL = panelSource.match(/from "([^"]*SpotifyContext[^\"]*)"/)[1];
+    const { SpotifyProvider } = await import(providerURL);
+    const { default: Panel } = await import('/src/components/EqualizerPanel.jsx');
+    const host = document.createElement('div'); host.style.cssText='position:fixed;inset:0;z-index:99999;background:#0e0e10;color:white;padding:16px;overflow:auto'; document.body.append(host);
+    ReactDOM.createRoot(host).render(React.createElement(SpotifyProvider, null, React.createElement(Panel)));
+  });
+  await mount();
+  const panel = page.getByRole('region', { name: 'Equalizer', exact: true });
+  await expect(panel.getByRole('slider')).toHaveCount(10);
+  await panel.getByRole('switch', { name: 'Enable equalizer' }).click();
+  await panel.getByLabel('Equalizer preset').selectOption('Bass Boost');
+  await expect(panel.getByLabel('60 Hz gain')).toHaveValue('6');
+  await panel.getByRole('switch', { name: 'Enable equalizer' }).click();
+  await page.reload(); await mount();
+  await expect(panel.getByRole('switch')).toHaveAttribute('aria-checked','false');
+  await expect(panel.getByLabel('Equalizer preset')).toHaveValue('Bass Boost');
+  await expect(panel.getByLabel('60 Hz gain')).toHaveValue('6');
+  await panel.getByLabel('60 Hz gain').fill('4');
+  await expect(panel.getByLabel('Equalizer preset')).toHaveValue('Custom');
+  await expect(panel.getByRole('switch')).toHaveAttribute('aria-checked','false');
+  await panel.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(panel.getByLabel('60 Hz gain')).toHaveValue('0');
+  await expect(panel.getByLabel('Equalizer preset')).toHaveValue('Flat');
+  await page.screenshot({ path: `test-results/equalizer-${width}.png` });
+});
